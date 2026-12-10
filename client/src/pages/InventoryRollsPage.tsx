@@ -1,10 +1,12 @@
 import { useState, useCallback, useMemo } from 'react';
-import { Plus, Pencil, Trash2, Search, Boxes, PackageCheck, Truck, QrCode } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, Boxes, PackageCheck, Truck, QrCode, Upload } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { invRollsDb } from '../lib/db';
 import { RollQrLabel } from '../components/ui/RollQrLabel';
 import { ScanRollButton } from '../components/ui/ScanRollButton';
+import { ImportRollsModal } from '../components/ui/ImportRollsModal';
 import { newRollQrToken } from '../lib/rolls';
+import { canManageUsers } from '../lib/roles';
 import {
   DEFAULT_ROLL_TYPES, ROLL_TYPES_KEY, DEFAULT_PARTIES, PARTIES_KEY,
   DEFAULT_ROLL_SIZEGM, ROLL_SIZEGM_KEY, DEFAULT_ROLL_GM, ROLL_GM_KEY,
@@ -151,6 +153,8 @@ export function InventoryRollsPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [editRoll, setEditRoll] = useState<InvRoll | null>(null);
   const [labelRoll, setLabelRoll] = useState<InvRoll | null>(null);       // roll whose QR label is open
+  const [importOpen, setImportOpen] = useState(false);                    // admin JSON importer
+  const isAdmin = canManageUsers();                                       // Owner / Developer only
   const [receiveRoll, setReceiveRoll] = useState<InvRoll | null>(null);   // roll being received
   const [receiveNo, setReceiveNo] = useState('');                         // manual roll no on receive
   const [activeGroup, setActiveGroup] = useState<string>('all');
@@ -219,6 +223,7 @@ export function InventoryRollsPage() {
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div><h1 className="page-header">Rolls</h1><p className="text-muted text-sm mt-1">Normal roll / fabric stock — bought outside or transferred from a Loom/P.P. unit</p></div>
         <div className="flex items-center gap-2 flex-wrap">
+          {isAdmin && <button onClick={() => setImportOpen(true)} className="btn-secondary"><Upload className="w-4 h-4" /> Import JSON</button>}
           <ScanRollButton />
           <button onClick={() => setAddOpen(true)} className="btn-primary"><Plus className="w-4 h-4" /> Add Rolls</button>
         </div>
@@ -321,6 +326,9 @@ export function InventoryRollsPage() {
         <Modal open onClose={() => setEditRoll(null)} title="Edit Roll" size="lg">
           <EditRollForm initial={editRoll} onSave={handleEditSave} onClose={() => setEditRoll(null)} />
         </Modal>
+      )}
+      {importOpen && (
+        <ImportRollsModal onClose={() => setImportOpen(false)} onImported={reload} />
       )}
       {labelRoll && (
         <Modal open onClose={() => setLabelRoll(null)} title={`QR label — ${labelRoll.rollNo || 'roll'}`} size="sm">

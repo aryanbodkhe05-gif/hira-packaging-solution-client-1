@@ -128,7 +128,11 @@ export const DISPATCH_TYPES = ['Roll', 'Bag'] as const;
 export type DispatchType = typeof DISPATCH_TYPES[number];
 
 // ── Module 14 — Inventory defaults (reusable, extensible lists) ─────────────────
-export const DEFAULT_ROLL_TYPES = ['Milky', 'Natural', 'Lamination', 'Milky Multi Colour'];
+export const DEFAULT_ROLL_TYPES = [
+  'Milky', 'Natural', 'Lamination', 'Milky Multi Colour',
+  // Tally stock-import types (Dec 2026): fabric by kind, BOPP by finish.
+  'Milky Fabric', 'Natural Fabric', 'BOPP Glossy', 'BOPP Matte', 'BOPP Metalized',
+];
 export const DEFAULT_RAW_MATERIALS = [
   'Gravure ink', 'Ethyl acetate', 'Toluene', 'MIBK', 'IPA', 'Thinner',
   'Adhesive', 'Hardener', 'P.P.', 'Filler', 'LD', 'Thread', 'Hot melt glue',
