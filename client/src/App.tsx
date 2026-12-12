@@ -19,6 +19,7 @@ import { DispatchRegisterPage } from './pages/DispatchRegisterPage';
 import { InventoryRollsPage } from './pages/InventoryRollsPage';
 import { ScanRollPage }      from './pages/ScanRollPage';
 import { ScannerPage }       from './pages/ScannerPage';
+import { RecycleBinPage }    from './pages/RecycleBinPage';
 import { RawMaterialsPage }  from './pages/RawMaterialsPage';
 import { BoppFilmPage }      from './pages/BoppFilmPage';
 import { FinishedRollsPage } from './pages/FinishedRollsPage';
@@ -82,6 +83,7 @@ function AppRoutes() {
 
         {/* Scanner info view — look up / scan a roll or BOPP film to see live specs. */}
         <Route path="scanner"       element={<Guard allow={canAccessGeneral(role)} home={home}><ScannerPage /></Guard>} />
+        <Route path="inventory/recycle-bin" element={<Guard allow={canAccessGeneral(role)} home={home}><RecycleBinPage /></Guard>} />
 
         {/* Scan-to-view card — any logged-in user. Opened by scanning a roll or BOPP
             film QR label; read-only, rate gated to cost-viewing roles. */}

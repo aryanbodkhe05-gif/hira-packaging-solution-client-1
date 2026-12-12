@@ -1,9 +1,15 @@
 import { useState, useCallback, useMemo } from 'react';
-import { Plus, Pencil, Trash2, Search, Layers, QrCode } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, Layers, QrCode, Upload, Trash } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { boppFilmsDb } from '../lib/db';
 import { RollQrLabel } from '../components/ui/RollQrLabel';
-import { newRollQrToken } from '../lib/rolls';
+import { ImportFilmsModal } from '../components/ui/ImportFilmsModal';
+import { useRowSelection, RowCheck, HeaderCheck, BulkBar } from '../components/ui/bulkSelect';
+import { BulkEditModal } from '../components/ui/BulkEditModal';
+import { DeleteConfirmModal } from '../components/ui/DeleteConfirmModal';
+import { newRollQrToken, isFilmConsumed } from '../lib/rolls';
+import { canManageUsers, canEditRates } from '../lib/roles';
+import { currentUser } from '../lib/auth';
 import {
   FINISHES, DEFAULT_FILM_SIZES, FILM_SIZES_KEY, DEFAULT_PARTIES, PARTIES_KEY,
 } from '../config';
@@ -149,14 +155,20 @@ function EditFilmForm({ initial, onSave, onClose }: {
 }
 
 export function BoppFilmPage() {
-  const [films, setFilms] = useState<BoppFilm[]>(() => boppFilmsDb.getAll());
+  const [films, setFilms] = useState<BoppFilm[]>(() => boppFilmsDb.getActive());
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
   const [editFilm, setEditFilm] = useState<BoppFilm | null>(null);
   const [labelFilm, setLabelFilm] = useState<BoppFilm | null>(null);   // film whose QR label is open
   const [activeGroup, setActiveGroup] = useState<string>('all');
-  const reload = useCallback(() => setFilms(boppFilmsDb.getAll()), []);
+  const [importOpen, setImportOpen] = useState(false);
+  const isAdmin = canManageUsers();                 // Owner / Developer
+  const canBulkEdit = canEditRates();               // Owner / Manager / Developer
+  const sel = useRowSelection();
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [deleteMode, setDeleteMode] = useState<'bulk' | 'all' | null>(null);
+  const reload = useCallback(() => setFilms(boppFilmsDb.getActive()), []);
 
   // Open the film's QR label — assign a token on first open if missing, then persist.
   function openLabel(f: BoppFilm) {
@@ -187,7 +199,35 @@ export function BoppFilmPage() {
     if (editFilm) { boppFilmsDb.update(editFilm.id, patch); toast.success('Film updated'); }
     setEditFilm(null); reload();
   }
-  function handleDelete(id: string) { boppFilmsDb.delete(id); toast.success('Film deleted'); reload(); }
+  // Soft delete (single or bulk): consumed films are kept (skipped).
+  function softDeleteFilms(ids: string[]) {
+    const now = new Date().toISOString();
+    const by = currentUser()?.name;
+    let deleted = 0; const skipped: string[] = [];
+    for (const id of ids) {
+      const f = boppFilmsDb.getAll().find((x) => x.id === id);
+      if (!f || f.deletedAt) continue;
+      if (isFilmConsumed(f)) { skipped.push(f.filmNo); continue; }
+      boppFilmsDb.update(id, { deletedAt: now, deletedBy: by }); deleted++;
+    }
+    sel.clear(); setDeleteMode(null); reload();
+    if (deleted && skipped.length) toast.success(`${deleted} moved to Recycle Bin · ${skipped.length} skipped (consumed)`);
+    else if (deleted) toast.success(`${deleted} film${deleted === 1 ? '' : 's'} moved to Recycle Bin`);
+    else toast.error(`Nothing deleted — ${skipped.length} film${skipped.length === 1 ? '' : 's'} consumed in a job card`);
+  }
+  function handleDelete(id: string) { softDeleteFilms([id]); }
+
+  function applyBulkEdit(changes: Record<string, string | number>) {
+    let updated = 0; const skipped: string[] = [];
+    for (const id of sel.ids) {
+      const f = boppFilmsDb.getAll().find((x) => x.id === id);
+      if (!f || f.deletedAt) continue;
+      if (isFilmConsumed(f)) { skipped.push(f.filmNo); continue; }
+      boppFilmsDb.update(id, changes as Partial<BoppFilm>); updated++;
+    }
+    sel.clear(); reload();
+    toast.success(skipped.length ? `${updated} updated · ${skipped.length} skipped (consumed)` : `${updated} film${updated === 1 ? '' : 's'} updated`);
+  }
 
   const available = useMemo(() => films, [films]);
   const groups = useMemo(() => {
@@ -206,7 +246,13 @@ export function BoppFilmPage() {
     <div className="space-y-6 animate-fade-in">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div><h1 className="page-header">BOPP Film</h1><p className="text-muted text-sm mt-1">Incoming BOPP film stock — grouped by size, each film at its own rate</p></div>
-        <button onClick={() => setAddOpen(true)} className="btn-primary"><Plus className="w-4 h-4" /> Add Films</button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {isAdmin && <button onClick={() => setImportOpen(true)} className="btn-secondary"><Upload className="w-4 h-4" /> Import JSON</button>}
+          {isAdmin && filtered.length > 0 && (
+            <button onClick={() => setDeleteMode('all')} title="Soft-delete every film in the current view" className="btn-secondary border-red-500/40 text-red-200 hover:bg-red-500/15"><Trash className="w-4 h-4" /> Delete all ({filtered.length})</button>
+          )}
+          <button onClick={() => setAddOpen(true)} className="btn-primary"><Plus className="w-4 h-4" /> Add Films</button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
@@ -236,13 +282,18 @@ export function BoppFilmPage() {
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead><tr className="border-b border-white/5">
+              <th className="table-header w-8"><HeaderCheck
+                allSelected={filtered.length > 0 && filtered.every((r) => sel.has(r.id))}
+                someSelected={filtered.some((r) => sel.has(r.id))}
+                onToggle={() => { const all = filtered.length > 0 && filtered.every((r) => sel.has(r.id)); sel.setMany(filtered.map((r) => r.id), !all); }} /></th>
               {['Film No', 'Size', 'Finish', 'G.WT', 'N.WT', 'Meter', 'Party', 'Rate', 'Date', ''].map((h) => <th key={h} className="table-header whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody>
               {pageRows.length === 0 ? (
-                <tr><td colSpan={10}><EmptyState icon={Layers} title="No BOPP film in stock" action={{ label: 'Add Films', onClick: () => setAddOpen(true) }} /></td></tr>
+                <tr><td colSpan={11}><EmptyState icon={Layers} title="No BOPP film in stock" action={{ label: 'Add Films', onClick: () => setAddOpen(true) }} /></td></tr>
               ) : pageRows.map((r) => (
-                <tr key={r.id} className={cn('table-row', r.balanceUsed && 'bg-yellow-500/10')}>
+                <tr key={r.id} className={cn('table-row', r.balanceUsed && 'bg-yellow-500/10', sel.has(r.id) && 'bg-primary/10')}>
+                  <td className="table-cell w-8"><RowCheck checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} /></td>
                   <td className="table-cell font-mono text-accent whitespace-nowrap">{r.filmNo}{r.balanceUsed && <span className="ml-1.5 text-[10px] text-yellow-300">used</span>}</td>
                   <td className="table-cell text-white/70">{r.size || '—'}</td>
                   <td className="table-cell text-white/70">{r.finish ?? '—'}</td>
@@ -268,6 +319,30 @@ export function BoppFilmPage() {
         </div>
         <Pagination page={page} total={filtered.length} pageSize={PAGE_SIZE} onPage={setPage} />
       </div>
+
+      <BulkBar count={sel.count} noun="film" canEdit={canBulkEdit}
+        onEdit={() => setBulkEditOpen(true)} onDelete={() => setDeleteMode('bulk')} onClear={sel.clear} />
+
+      {importOpen && <ImportFilmsModal onClose={() => setImportOpen(false)} onImported={reload} />}
+      {bulkEditOpen && (
+        <BulkEditModal count={sel.count} noun="film"
+          fields={[
+            { key: 'size', label: 'Size (mm)', kind: 'text', placeholder: 'e.g. 520mm' },
+            { key: 'finish', label: 'Finish', kind: 'finish' },
+            { key: 'party', label: 'Party', kind: 'party' },
+            { key: 'rate', label: 'Rate (₹/kg)', kind: 'number' },
+          ]}
+          onApply={applyBulkEdit} onClose={() => setBulkEditOpen(false)} />
+      )}
+      {deleteMode && (
+        <DeleteConfirmModal
+          count={deleteMode === 'all' ? filtered.length : sel.count}
+          noun="film" typed={deleteMode === 'all'}
+          title={deleteMode === 'all' ? `Delete all ${filtered.length} films in view?` : undefined}
+          danger={deleteMode === 'all' ? `All ${filtered.length} film(s) in the current view will move to the Recycle Bin.` : undefined}
+          onConfirm={() => softDeleteFilms(deleteMode === 'all' ? filtered.map((r) => r.id) : [...sel.ids])}
+          onClose={() => setDeleteMode(null)} />
+      )}
 
       {labelFilm && (
         <Modal open onClose={() => setLabelFilm(null)} title={`QR label — ${labelFilm.filmNo || 'film'}`} size="sm">

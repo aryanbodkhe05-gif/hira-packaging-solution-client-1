@@ -159,6 +159,8 @@ export function seedSampleData(): void {
     r('R-500-12-3', '500mm', 12, 45, 4100, 10.0, null, 'Hira Packaging');
     // In transit from Weaving Unit A, awaiting Receive (no roll no yet)
     invRollsDb.create({ rollNo: '', type: 'Milky', size: '500mm', gm: 12, quality: 0, gWt: 49, nWt: 47, meter: 4300, avg: 10.8, rate: null, party: 'Hira Packaging', inTransit: true, fromUnitId: 'unit-1', dateAdded: today() });
+    // Already soft-deleted → shows in the Recycle Bin (restore demo).
+    invRollsDb.create({ rollNo: 'R-600-14-9', type: 'Natural', size: '600mm', gm: 14, quality: 0, gWt: 58, nWt: 56, meter: 4800, avg: 11.2, rate: 139, party: 'Om Polymers', dateAdded: daysAgo(3), deletedAt: iso(), deletedBy: 'Rajesh Kumar' });
   }
 
   if (boppFilmsDb.getAll().length === 0) {
@@ -173,6 +175,8 @@ export function seedSampleData(): void {
     film('F-480mm-1', '480mm', 'Matte',  200, 5200, 172, 'Jindal Poly');
     film('F-480mm-2', '480mm', 'Metalized', 160, 4000, 188, 'Jindal Poly');
     film('F-620mm-1', '620mm', 'Glossy', 300, 7400, 162, 'Cosmo Films');
+    // Already soft-deleted → shows in the Recycle Bin (restore demo).
+    boppFilmsDb.create({ filmNo: 'F-480mm-9', size: '480mm', finish: 'Glossy', gWt: 150, nWt: 148, kg: 148, meter: 3900, rate: 170, party: 'Jindal Poly', dateAdded: daysAgo(3), deletedAt: iso(), deletedBy: 'Rajesh Kumar' });
   }
 
   // Raw materials, each ONE moving-average pool. Gravure ink deliberately has TWO

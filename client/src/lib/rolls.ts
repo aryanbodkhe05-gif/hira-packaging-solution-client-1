@@ -1,5 +1,6 @@
-import { invRollsDb, unitRollsDb, boppFilmsDb } from './db';
-import type { InvRoll, UnitRoll } from '../types/models';
+import { invRollsDb, unitRollsDb, boppFilmsDb, jobCardsDb } from './db';
+import { STAGE_KEYS } from './jobcard';
+import type { InvRoll, UnitRoll, BoppFilm } from '../types/models';
 
 // ── Roll QR tokens (Phase 1) ──────────────────────────────────────────────────
 // An unguessable token printed inside a roll's QR label. Generated client-side with
@@ -42,7 +43,7 @@ function invStatus(r: InvRoll): string {
 // Find a roll by id across the inventory + unit stores, normalised for the scan card.
 // Reads the local mirror (callers refresh it from the backend first when online).
 export function findRollScanView(id: string): RollScanView | null {
-  const inv = invRollsDb.getAll().find((r) => r.id === id);
+  const inv = invRollsDb.getActive().find((r) => r.id === id);
   if (inv) {
     return {
       id: inv.id, kind: 'inv', qrToken: inv.qrToken, rollNo: inv.rollNo, type: inv.type,
@@ -58,7 +59,7 @@ export function findRollScanView(id: string): RollScanView | null {
       rate: unit.rate ?? null, status: unit.status === 'in_transit' ? 'In transit (unit)' : 'In unit',
     };
   }
-  const film = boppFilmsDb.getAll().find((f) => f.id === id);
+  const film = boppFilmsDb.getActive().find((f) => f.id === id);
   if (film) {
     return {
       id: film.id, kind: 'film', qrToken: film.qrToken, rollNo: film.filmNo, type: film.finish,
@@ -80,11 +81,11 @@ export function findRollScanViewByQuery(query: string): RollScanView | null {
   const direct = findRollScanView(q);
   if (direct) return direct;
   const lc = q.toLowerCase();
-  const inv = invRollsDb.getAll().find((r) => r.rollNo.toLowerCase() === lc);
+  const inv = invRollsDb.getActive().find((r) => r.rollNo.toLowerCase() === lc);
   if (inv) return findRollScanView(inv.id);
   const unit = unitRollsDb.getAll().find((r) => (r.rollNo ?? '').toLowerCase() === lc);
   if (unit) return findRollScanView(unit.id);
-  const film = boppFilmsDb.getAll().find((f) => f.filmNo.toLowerCase() === lc);
+  const film = boppFilmsDb.getActive().find((f) => f.filmNo.toLowerCase() === lc);
   if (film) return findRollScanView(film.id);
   return null;
 }
@@ -100,4 +101,19 @@ export function parseRollScanUrl(text: string): { kind: 'roll' | 'film'; id: str
   } catch {
     return null;
   }
+}
+
+// ── Consumed-item protection (bulk edit / delete) ─────────────────────────────
+// A roll/film is "consumed" once it has been used or dispatched — bulk edit and
+// delete must leave it alone so job-card history and costing never break.
+function usedInAnyJobCard(id: string): boolean {
+  return jobCardsDb.getAll().some((jc) =>
+    STAGE_KEYS.some((k) => ((jc[k].rollUses ?? []) as { rollId: string; qtyKg: number }[])
+      .some((u) => u.rollId === id && (u.qtyKg || 0) > 0)));
+}
+export function isRollConsumed(r: InvRoll): boolean {
+  return !!r.balanceUsed || !!r.dispatched || usedInAnyJobCard(r.id);
+}
+export function isFilmConsumed(f: BoppFilm): boolean {
+  return !!f.balanceUsed || usedInAnyJobCard(f.id);
 }
