@@ -485,6 +485,8 @@ export interface InvRoll {
   dispatched?: boolean;    // flagged when dispatched directly from stock
   dispatchedAt?: string;
   qrToken?: string;        // unguessable token printed in the roll's QR label (Phase 1). Generated client-side (crypto.randomUUID); assigned on first label / backfilled once on boot.
+  deletedAt?: string;      // soft delete: set => in the Recycle Bin, hidden from all stock reads
+  deletedBy?: string;      // name of the user who deleted it
 }
 
 // Consumables: ink, thread, thinner, solvents, etc. Held as ONE moving-average
@@ -671,6 +673,8 @@ export interface BoppFilm {
   dateAdded: string;
   balanceUsed?: boolean;
   qrToken?: string;        // unguessable token printed in the film's QR label (scannable like a roll). Generated client-side; backfilled once on boot.
+  deletedAt?: string;      // soft delete: set => in the Recycle Bin, hidden from all stock reads
+  deletedBy?: string;      // name of the user who deleted it
 }
 
 // Archive of fully-consumed input rolls / films (moved here from stock).

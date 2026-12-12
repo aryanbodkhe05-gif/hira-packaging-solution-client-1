@@ -412,9 +412,11 @@ export const dispatchesDb = {
 // ── Module 14 — Inventory ──────────────────────────────────────────────────────
 export const invRollsDb = {
   getAll:  () => dbGetAll<InvRoll>('inv_rolls'),
+  getActive: () => dbGetAll<InvRoll>('inv_rolls').filter((r) => !r.deletedAt),  // excludes soft-deleted (Recycle Bin)
+  getDeleted: () => dbGetAll<InvRoll>('inv_rolls').filter((r) => !!r.deletedAt),
   create:  (r: Omit<InvRoll, 'id'>) => dbCreate<InvRoll>('inv_rolls', r),
   update:  (id: string, p: Partial<InvRoll>) => dbUpdate<InvRoll>('inv_rolls', id, p),
-  delete:  (id: string) => dbDelete('inv_rolls', id),
+  delete:  (id: string) => dbDelete('inv_rolls', id),              // HARD delete (permanent) — soft delete sets deletedAt via update
 };
 export const rawMaterialsDb = {
   getAll:  () => dbGetAll<RawMaterial>('inv_raw_materials'),
@@ -424,9 +426,11 @@ export const rawMaterialsDb = {
 };
 export const boppFilmsDb = {
   getAll:  () => dbGetAll<BoppFilm>('inv_bopp_films'),
+  getActive: () => dbGetAll<BoppFilm>('inv_bopp_films').filter((f) => !f.deletedAt),  // excludes soft-deleted
+  getDeleted: () => dbGetAll<BoppFilm>('inv_bopp_films').filter((f) => !!f.deletedAt),
   create:  (r: Omit<BoppFilm, 'id'>) => dbCreate<BoppFilm>('inv_bopp_films', r),
   update:  (id: string, p: Partial<BoppFilm>) => dbUpdate<BoppFilm>('inv_bopp_films', id, p),
-  delete:  (id: string) => dbDelete('inv_bopp_films', id),
+  delete:  (id: string) => dbDelete('inv_bopp_films', id),              // HARD delete (permanent)
 };
 export const ppGranulesDb = {
   getAll:  () => dbGetAll<PPGranuleItem>('inv_pp_granules'),

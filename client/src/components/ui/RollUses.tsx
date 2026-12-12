@@ -71,12 +71,12 @@ export function RollUsesPanel({ value, onChange, kinds = ['roll', 'film'], filmF
   const stock = useMemo(() => {
     const out: StockItem[] = [];
     if (kinds.includes('roll')) {
-      for (const r of invRollsDb.getAll().filter((x) => !x.dispatched && !x.inTransit)) {
+      for (const r of invRollsDb.getActive().filter((x) => !x.dispatched && !x.inTransit)) {
         out.push({ key: `roll:${r.id}`, kind: 'roll', id: r.id, no: r.rollNo, label: `${r.rollNo} · ${r.type}`, available: r.nWt, rate: r.rate ?? null, type: r.type, size: r.size, gm: r.gm });
       }
     }
     if (kinds.includes('film')) {
-      for (const f of boppFilmsDb.getAll().filter((x) =>
+      for (const f of boppFilmsDb.getActive().filter((x) =>
         (!x.balanceUsed || (x.nWt ?? x.kg) > 0) &&
         (!filmFinishes || (x.finish != null && filmFinishes.includes(x.finish))))) {
         out.push({ key: `film:${f.id}`, kind: 'film', id: f.id, no: f.filmNo, label: `${f.filmNo} · ${f.finish ?? 'film'}`, available: f.nWt ?? f.kg, rate: f.rate ?? null, type: f.finish, size: f.size, gm: f.gm });

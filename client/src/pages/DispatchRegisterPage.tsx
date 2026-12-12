@@ -31,7 +31,7 @@ function AddDispatchForm({ type, onDone, onClose }: { type: DispatchType; onDone
     o.status !== 'Dispatched' && (isRoll ? o.makingType === 'Roll' : o.makingType !== 'Roll')
   ), [isRoll]);
   // Rolls still in stock (not already dispatched).
-  const stockRolls = useMemo(() => invRollsDb.getAll().filter((r) => !r.dispatched), []);
+  const stockRolls = useMemo(() => invRollsDb.getActive().filter((r) => !r.dispatched), []);
 
   function dispatchOrder() {
     const order = orders.find((o) => o.id === orderId) as Order | undefined;

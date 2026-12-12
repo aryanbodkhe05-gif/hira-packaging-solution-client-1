@@ -5,8 +5,13 @@ import { invRollsDb } from '../lib/db';
 import { RollQrLabel } from '../components/ui/RollQrLabel';
 import { ScanRollButton } from '../components/ui/ScanRollButton';
 import { ImportRollsModal } from '../components/ui/ImportRollsModal';
-import { newRollQrToken } from '../lib/rolls';
-import { canManageUsers } from '../lib/roles';
+import { useRowSelection, RowCheck, HeaderCheck, BulkBar } from '../components/ui/bulkSelect';
+import { BulkEditModal } from '../components/ui/BulkEditModal';
+import { DeleteConfirmModal } from '../components/ui/DeleteConfirmModal';
+import { newRollQrToken, isRollConsumed } from '../lib/rolls';
+import { canManageUsers, canEditRates } from '../lib/roles';
+import { currentUser } from '../lib/auth';
+import { Trash } from 'lucide-react';
 import {
   DEFAULT_ROLL_TYPES, ROLL_TYPES_KEY, DEFAULT_PARTIES, PARTIES_KEY,
   DEFAULT_ROLL_SIZEGM, ROLL_SIZEGM_KEY, DEFAULT_ROLL_GM, ROLL_GM_KEY,
@@ -147,7 +152,7 @@ function EditRollForm({ initial, onSave, onClose }: {
 }
 
 export function InventoryRollsPage() {
-  const [rolls, setRolls] = useState<InvRoll[]>(() => invRollsDb.getAll());
+  const [rolls, setRolls] = useState<InvRoll[]>(() => invRollsDb.getActive());
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
@@ -155,10 +160,14 @@ export function InventoryRollsPage() {
   const [labelRoll, setLabelRoll] = useState<InvRoll | null>(null);       // roll whose QR label is open
   const [importOpen, setImportOpen] = useState(false);                    // admin JSON importer
   const isAdmin = canManageUsers();                                       // Owner / Developer only
+  const canBulkEdit = canEditRates();                                     // Owner / Manager / Developer
+  const sel = useRowSelection();
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [deleteMode, setDeleteMode] = useState<'bulk' | 'all' | null>(null);
   const [receiveRoll, setReceiveRoll] = useState<InvRoll | null>(null);   // roll being received
   const [receiveNo, setReceiveNo] = useState('');                         // manual roll no on receive
   const [activeGroup, setActiveGroup] = useState<string>('all');
-  const reload = useCallback(() => setRolls(invRollsDb.getAll()), []);
+  const reload = useCallback(() => setRolls(invRollsDb.getActive()), []);
 
   // Group by size + GM (e.g. "500mm / 12").
   const groupKey = (r: InvRoll) => `${r.size || '—'} / ${gmVal(r) || '—'}`;
@@ -172,7 +181,36 @@ export function InventoryRollsPage() {
     if (editRoll) { invRollsDb.update(editRoll.id, patch); toast.success('Roll updated'); }
     setEditRoll(null); reload();
   }
-  function handleDelete(id: string) { invRollsDb.delete(id); toast.success('Roll deleted'); reload(); }
+  // Soft delete (single or bulk): consumed rolls are kept (skipped) so costing holds.
+  function softDeleteRolls(ids: string[]) {
+    const now = new Date().toISOString();
+    const by = currentUser()?.name;
+    let deleted = 0; const skipped: string[] = [];
+    for (const id of ids) {
+      const roll = invRollsDb.getAll().find((r) => r.id === id);
+      if (!roll || roll.deletedAt) continue;
+      if (isRollConsumed(roll)) { skipped.push(roll.rollNo); continue; }
+      invRollsDb.update(id, { deletedAt: now, deletedBy: by }); deleted++;
+    }
+    sel.clear(); setDeleteMode(null); reload();
+    if (deleted && skipped.length) toast.success(`${deleted} moved to Recycle Bin · ${skipped.length} skipped (consumed)`);
+    else if (deleted) toast.success(`${deleted} roll${deleted === 1 ? '' : 's'} moved to Recycle Bin`);
+    else toast.error(`Nothing deleted — ${skipped.length} roll${skipped.length === 1 ? '' : 's'} consumed in a job card`);
+  }
+  function handleDelete(id: string) { softDeleteRolls([id]); }
+
+  // Bulk edit: apply the filled fields to selected rolls; consumed rolls are skipped.
+  function applyBulkEdit(changes: Record<string, string | number>) {
+    let updated = 0; const skipped: string[] = [];
+    for (const id of sel.ids) {
+      const roll = invRollsDb.getAll().find((r) => r.id === id);
+      if (!roll || roll.deletedAt) continue;
+      if (isRollConsumed(roll)) { skipped.push(roll.rollNo); continue; }
+      invRollsDb.update(id, changes as Partial<InvRoll>); updated++;
+    }
+    sel.clear(); reload();
+    toast.success(skipped.length ? `${updated} updated · ${skipped.length} skipped (consumed)` : `${updated} roll${updated === 1 ? '' : 's'} updated`);
+  }
 
   // Open the roll's QR label — assign a token on first open if missing, then persist.
   function openLabel(r: InvRoll) {
@@ -224,6 +262,9 @@ export function InventoryRollsPage() {
         <div><h1 className="page-header">Rolls</h1><p className="text-muted text-sm mt-1">Normal roll / fabric stock — bought outside or transferred from a Loom/P.P. unit</p></div>
         <div className="flex items-center gap-2 flex-wrap">
           {isAdmin && <button onClick={() => setImportOpen(true)} className="btn-secondary"><Upload className="w-4 h-4" /> Import JSON</button>}
+          {isAdmin && filtered.length > 0 && (
+            <button onClick={() => setDeleteMode('all')} title="Soft-delete every roll in the current view" className="btn-secondary border-red-500/40 text-red-200 hover:bg-red-500/15"><Trash className="w-4 h-4" /> Delete all ({filtered.length})</button>
+          )}
           <ScanRollButton />
           <button onClick={() => setAddOpen(true)} className="btn-primary"><Plus className="w-4 h-4" /> Add Rolls</button>
         </div>
@@ -282,13 +323,18 @@ export function InventoryRollsPage() {
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead><tr className="border-b border-white/5">
+              <th className="table-header w-8"><HeaderCheck
+                allSelected={filtered.length > 0 && filtered.every((r) => sel.has(r.id))}
+                someSelected={filtered.some((r) => sel.has(r.id))}
+                onToggle={() => { const all = filtered.length > 0 && filtered.every((r) => sel.has(r.id)); sel.setMany(filtered.map((r) => r.id), !all); }} /></th>
               {['Roll No', 'Type', 'Size', 'GM', 'G.WT', 'N.WT', 'Meter', 'Avg', 'Party', 'Rate', 'Date', ''].map((h) => <th key={h} className="table-header whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody>
               {pageRows.length === 0 ? (
-                <tr><td colSpan={12}><EmptyState icon={Boxes} title="No rolls in stock" action={{ label: 'Add Rolls', onClick: () => setAddOpen(true) }} /></td></tr>
+                <tr><td colSpan={13}><EmptyState icon={Boxes} title="No rolls in stock" action={{ label: 'Add Rolls', onClick: () => setAddOpen(true) }} /></td></tr>
               ) : pageRows.map((r) => (
-                <tr key={r.id} className={cn('table-row', r.balanceUsed && 'bg-yellow-500/10')}>
+                <tr key={r.id} className={cn('table-row', r.balanceUsed && 'bg-yellow-500/10', sel.has(r.id) && 'bg-primary/10')}>
+                  <td className="table-cell w-8"><RowCheck checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} /></td>
                   <td className="table-cell font-mono text-accent whitespace-nowrap">{r.rollNo}{r.balanceUsed && <span className="ml-1.5 text-[10px] text-yellow-300">used</span>}</td>
                   <td className="table-cell text-white/80">{r.type}</td>
                   <td className="table-cell text-white/70">{r.size || '—'}</td>
@@ -316,6 +362,30 @@ export function InventoryRollsPage() {
         </div>
         <Pagination page={page} total={filtered.length} pageSize={PAGE_SIZE} onPage={setPage} />
       </div>
+
+      <BulkBar count={sel.count} noun="roll" canEdit={canBulkEdit}
+        onEdit={() => setBulkEditOpen(true)} onDelete={() => setDeleteMode('bulk')} onClear={sel.clear} />
+
+      {bulkEditOpen && (
+        <BulkEditModal count={sel.count} noun="roll"
+          fields={[
+            { key: 'size', label: 'Size', kind: 'text', placeholder: 'e.g. 500mm' },
+            { key: 'gm', label: 'GM', kind: 'number' },
+            { key: 'type', label: 'Type', kind: 'rolltype' },
+            { key: 'party', label: 'Party', kind: 'party' },
+            { key: 'rate', label: 'Rate (₹/kg)', kind: 'number' },
+          ]}
+          onApply={applyBulkEdit} onClose={() => setBulkEditOpen(false)} />
+      )}
+      {deleteMode && (
+        <DeleteConfirmModal
+          count={deleteMode === 'all' ? filtered.length : sel.count}
+          noun="roll" typed={deleteMode === 'all'}
+          title={deleteMode === 'all' ? `Delete all ${filtered.length} rolls in view?` : undefined}
+          danger={deleteMode === 'all' ? `All ${filtered.length} roll(s) in the current view will move to the Recycle Bin.` : undefined}
+          onConfirm={() => softDeleteRolls(deleteMode === 'all' ? filtered.map((r) => r.id) : [...sel.ids])}
+          onClose={() => setDeleteMode(null)} />
+      )}
 
       {addOpen && (
         <Modal open onClose={() => setAddOpen(false)} title="Add Rolls (bulk by Size + GM)" size="lg">
