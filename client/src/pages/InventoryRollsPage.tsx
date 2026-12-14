@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { Plus, Pencil, Trash2, Search, Boxes, PackageCheck, Truck, QrCode, Upload } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, Boxes, PackageCheck, Truck, QrCode, Upload, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { invRollsDb } from '../lib/db';
 import { RollQrLabel } from '../components/ui/RollQrLabel';
@@ -8,7 +8,7 @@ import { ImportRollsModal } from '../components/ui/ImportRollsModal';
 import { useRowSelection, RowCheck, HeaderCheck, BulkBar } from '../components/ui/bulkSelect';
 import { BulkEditModal } from '../components/ui/BulkEditModal';
 import { DeleteConfirmModal } from '../components/ui/DeleteConfirmModal';
-import { newRollQrToken, isRollConsumed } from '../lib/rolls';
+import { newRollQrToken, isRollConsumed, rollMissing } from '../lib/rolls';
 import { canManageUsers, canEditRates } from '../lib/roles';
 import { currentUser } from '../lib/auth';
 import { Trash } from 'lucide-react';
@@ -167,6 +167,7 @@ export function InventoryRollsPage() {
   const [receiveRoll, setReceiveRoll] = useState<InvRoll | null>(null);   // roll being received
   const [receiveNo, setReceiveNo] = useState('');                         // manual roll no on receive
   const [activeGroup, setActiveGroup] = useState<string>('all');
+  const [needsInfoOnly, setNeedsInfoOnly] = useState(false);
   const reload = useCallback(() => setRolls(invRollsDb.getActive()), []);
 
   // Group by size + GM (e.g. "500mm / 12").
@@ -249,11 +250,13 @@ export function InventoryRollsPage() {
     for (const r of inStock) { const k = groupKey(r); const g = m.get(k) ?? { count: 0, kg: 0 }; g.count++; g.kg += r.nWt || 0; m.set(k, g); }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [inStock]);
+  const incompleteCount = useMemo(() => inStock.filter((r) => rollMissing(r).length > 0).length, [inStock]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return inStock.filter((r) => (activeGroup === 'all' || groupKey(r) === activeGroup) &&
+      (!needsInfoOnly || rollMissing(r).length > 0) &&
       (!q || r.rollNo.toLowerCase().includes(q) || r.type.toLowerCase().includes(q) || (r.party ?? '').toLowerCase().includes(q)));
-  }, [inStock, search, activeGroup]);
+  }, [inStock, search, activeGroup, needsInfoOnly]);
   const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
@@ -270,10 +273,11 @@ export function InventoryRollsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <StatCard label="Rolls in Stock" value={inStock.filter((r) => !r.balanceUsed).length} icon={Boxes} iconColor="text-accent" mono />
         <StatCard label="Balance (used) Rolls" value={inStock.filter((r) => r.balanceUsed).length} icon={Boxes} iconColor="text-yellow-400" mono />
         <StatCard label="In Transit" value={inTransit.length} icon={Truck} iconColor="text-orange-400" mono />
+        <StatCard label="Needs info" value={incompleteCount} icon={AlertTriangle} iconColor="text-amber-400" mono />
         <StatCard label="Total Net Wt (kg)" value={inStock.reduce((s, r) => s + (r.nWt || 0), 0).toLocaleString('en-IN')} icon={Boxes} iconColor="text-green-400" mono />
       </div>
 
@@ -302,9 +306,16 @@ export function InventoryRollsPage() {
         </div>
       )}
 
-      <div className="relative max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search roll no, type or party…" className="input-field pl-9" />
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative max-w-sm flex-1 min-w-48">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search roll no, type or party…" className="input-field pl-9 w-full" />
+        </div>
+        {incompleteCount > 0 && (
+          <button onClick={() => setNeedsInfoOnly((v) => !v)} className={cn('px-3 py-2 rounded-lg text-xs font-medium border transition-colors inline-flex items-center gap-1.5', needsInfoOnly ? 'bg-amber-500/20 text-amber-200 border-amber-500/40' : 'bg-white/5 text-amber-300/80 border-amber-500/20 hover:bg-amber-500/10')}>
+            <AlertTriangle className="w-3.5 h-3.5" /> Needs info ({incompleteCount})
+          </button>
+        )}
       </div>
 
       {/* Size / GM group chips */}
@@ -332,11 +343,14 @@ export function InventoryRollsPage() {
             <tbody>
               {pageRows.length === 0 ? (
                 <tr><td colSpan={13}><EmptyState icon={Boxes} title="No rolls in stock" action={{ label: 'Add Rolls', onClick: () => setAddOpen(true) }} /></td></tr>
-              ) : pageRows.map((r) => (
+              ) : pageRows.map((r) => { const miss = rollMissing(r); return (
                 <tr key={r.id} className={cn('table-row', r.balanceUsed && 'bg-yellow-500/10', sel.has(r.id) && 'bg-primary/10')}>
                   <td className="table-cell w-8"><RowCheck checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} /></td>
-                  <td className="table-cell font-mono text-accent whitespace-nowrap">{r.rollNo}{r.balanceUsed && <span className="ml-1.5 text-[10px] text-yellow-300">used</span>}</td>
-                  <td className="table-cell text-white/80">{r.type}</td>
+                  <td className="table-cell font-mono text-accent whitespace-nowrap">{r.rollNo || '—'}
+                    {r.balanceUsed && <span className="ml-1.5 text-[10px] text-yellow-300">used</span>}
+                    {miss.length > 0 && <span title={`Missing: ${miss.join(', ')}`} className="ml-1.5 badge bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px]">needs info</span>}
+                  </td>
+                  <td className="table-cell text-white/80">{r.type || '—'}</td>
                   <td className="table-cell text-white/70">{r.size || '—'}</td>
                   <td className="table-cell font-mono text-white/70">{gmVal(r) || '—'}</td>
                   <td className="table-cell font-mono text-white/70">{r.gWt || '—'}</td>
@@ -356,7 +370,7 @@ export function InventoryRollsPage() {
                     <button onClick={() => handleDelete(r.id)} className="p-1.5 rounded hover:bg-red-500/20 text-muted hover:text-red-400 transition-colors"><Trash2 className="w-3.5 h-3.5" /></button>
                   </div></td>
                 </tr>
-              ))}
+              ); })}
             </tbody>
           </table>
         </div>

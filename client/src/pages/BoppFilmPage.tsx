@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo } from 'react';
-import { Plus, Pencil, Trash2, Search, Layers, QrCode, Upload, Trash } from 'lucide-react';
+import { Plus, Pencil, Trash2, Search, Layers, QrCode, Upload, Trash, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { boppFilmsDb } from '../lib/db';
 import { RollQrLabel } from '../components/ui/RollQrLabel';
@@ -7,7 +7,7 @@ import { ImportFilmsModal } from '../components/ui/ImportFilmsModal';
 import { useRowSelection, RowCheck, HeaderCheck, BulkBar } from '../components/ui/bulkSelect';
 import { BulkEditModal } from '../components/ui/BulkEditModal';
 import { DeleteConfirmModal } from '../components/ui/DeleteConfirmModal';
-import { newRollQrToken, isFilmConsumed } from '../lib/rolls';
+import { newRollQrToken, isFilmConsumed, filmMissing } from '../lib/rolls';
 import { canManageUsers, canEditRates } from '../lib/roles';
 import { currentUser } from '../lib/auth';
 import {
@@ -34,6 +34,7 @@ function BulkFilmForm({ onSave, onClose }: {
   onSave: (films: Omit<BoppFilm, 'id'>[]) => void; onClose: () => void;
 }) {
   const [size, setSize] = useState('');
+  const [gm, setGm] = useState('');
   const [finish, setFinish] = useState<Finish | ''>('');
   const [party, setParty] = useState('');
   const [date, setDate] = useState(today());
@@ -41,7 +42,6 @@ function BulkFilmForm({ onSave, onClose }: {
   const [rows, setRows] = useState<BulkRow[]>([]);
 
   function generate() {
-    if (!size.trim()) { toast.error('Enter Size first'); return; }
     const n = Math.max(0, Math.min(50, Math.floor(parseFloat(countText) || 0)));
     if (n <= 0) { toast.error('Enter how many films (1–50)'); return; }
     setRows(Array.from({ length: n }, () => ({ filmNo: '', gWt: '', nWt: '', meter: '', rate: '' })));
@@ -49,17 +49,19 @@ function BulkFilmForm({ onSave, onClose }: {
   const setRow = (i: number, k: keyof BulkRow, v: string) =>
     setRows((p) => p.map((r, idx) => (idx === i ? { ...r, [k]: v } : r)));
 
+  // Only the Film No is required — anything else can be filled in later (the row shows
+  // a "needs info" flag until it is).
   function submit() {
-    if (!size.trim()) { toast.error('Size is required'); return; }
     if (rows.length === 0) { toast.error('Choose how many films and press Generate'); return; }
     if (rows.some((r) => !r.filmNo.trim())) { toast.error('Enter a Film No for every row'); return; }
-    rememberTypeAhead(FILM_SIZES_KEY, size, DEFAULT_FILM_SIZES);
+    if (size.trim()) rememberTypeAhead(FILM_SIZES_KEY, size, DEFAULT_FILM_SIZES);
     if (party.trim()) rememberTypeAhead(PARTIES_KEY, party, DEFAULT_PARTIES);
     const films: Omit<BoppFilm, 'id'>[] = rows.map((r) => {
       const nWt = num(r.nWt);
       return {
         filmNo: r.filmNo.trim(),
-        size: size.trim(), finish: finish || undefined, gWt: num(r.gWt), nWt, kg: nWt,
+        size: size.trim() || undefined, gm: gm.trim() ? num(gm) : undefined, finish: finish || undefined,
+        gWt: num(r.gWt), nWt, kg: nWt,
         meter: num(r.meter), rate: r.rate.trim() === '' ? null : num(r.rate),
         party: party.trim() || undefined, dateAdded: date,
       };
@@ -70,7 +72,8 @@ function BulkFilmForm({ onSave, onClose }: {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-        <div><label className="label">Size *</label><TypeAhead value={size} onChange={setSize} listKey={FILM_SIZES_KEY} defaults={DEFAULT_FILM_SIZES} placeholder="e.g. 520mm" /></div>
+        <div><label className="label">Size</label><TypeAhead value={size} onChange={setSize} listKey={FILM_SIZES_KEY} defaults={DEFAULT_FILM_SIZES} placeholder="e.g. 520mm (optional)" /></div>
+        <div><label className="label">GM</label><input className="input-field font-mono" type="number" min="0" step="any" value={gm} onChange={(e) => setGm(e.target.value)} placeholder="optional" /></div>
         <div><label className="label">Finish</label>
           <select className="input-field" value={finish} onChange={(e) => setFinish((e.target.value || '') as Finish | '')}>
             <option value="">—</option>{FINISHES.map((x) => <option key={x}>{x}</option>)}<option>Pearl</option>
@@ -133,7 +136,8 @@ function EditFilmForm({ initial, onSave, onClose }: {
     <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div><label className="label">Film No</label><input className="input-field font-mono" value={f.filmNo} onChange={(e) => set('filmNo', e.target.value)} placeholder="film no" /></div>
-        <div><label className="label">Size</label><input className="input-field" value={f.size ?? ''} onChange={(e) => set('size', e.target.value)} /></div>
+        <div><label className="label">Size</label><input className="input-field" value={f.size ?? ''} onChange={(e) => set('size', e.target.value)} placeholder="optional" /></div>
+        <div><label className="label">GM</label><input className="input-field font-mono" type="number" min="0" step="any" value={f.gm ?? ''} onChange={(e) => set('gm', e.target.value === '' ? undefined : num(e.target.value))} placeholder="optional" /></div>
         <div><label className="label">Finish</label>
           <select className="input-field" value={f.finish ?? ''} onChange={(e) => set('finish', (e.target.value || undefined) as Finish | undefined)}>
             <option value="">—</option>{FINISHES.map((x) => <option key={x}>{x}</option>)}<option>Pearl</option>
@@ -162,6 +166,7 @@ export function BoppFilmPage() {
   const [editFilm, setEditFilm] = useState<BoppFilm | null>(null);
   const [labelFilm, setLabelFilm] = useState<BoppFilm | null>(null);   // film whose QR label is open
   const [activeGroup, setActiveGroup] = useState<string>('all');
+  const [needsInfoOnly, setNeedsInfoOnly] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const isAdmin = canManageUsers();                 // Owner / Developer
   const canBulkEdit = canEditRates();               // Owner / Manager / Developer
@@ -235,11 +240,13 @@ export function BoppFilmPage() {
     for (const f of available) { const k = groupKey(f); const g = m.get(k) ?? { count: 0, kg: 0 }; g.count++; g.kg += netWt(f); m.set(k, g); }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [available]);
+  const incompleteCount = useMemo(() => available.filter((f) => filmMissing(f).length > 0).length, [available]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return available.filter((f) => (activeGroup === 'all' || groupKey(f) === activeGroup) &&
+      (!needsInfoOnly || filmMissing(f).length > 0) &&
       (!q || f.filmNo.toLowerCase().includes(q) || (f.finish ?? '').toLowerCase().includes(q) || (f.party ?? '').toLowerCase().includes(q)));
-  }, [available, search, activeGroup]);
+  }, [available, search, activeGroup, needsInfoOnly]);
   const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return (
@@ -255,15 +262,23 @@ export function BoppFilmPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Films in Stock" value={films.filter((r) => !r.balanceUsed).length} icon={Layers} iconColor="text-accent" mono />
         <StatCard label="Balance (used)" value={films.filter((r) => r.balanceUsed).length} icon={Layers} iconColor="text-yellow-400" mono />
+        <StatCard label="Needs info" value={incompleteCount} icon={Layers} iconColor="text-amber-400" mono />
         <StatCard label="Total Net Wt (kg)" value={films.reduce((s, r) => s + netWt(r), 0).toLocaleString('en-IN')} icon={Layers} iconColor="text-green-400" mono />
       </div>
 
-      <div className="relative max-w-sm">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search film no, finish or party…" className="input-field pl-9" />
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative max-w-sm flex-1 min-w-48">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search film no, finish or party…" className="input-field pl-9 w-full" />
+        </div>
+        {incompleteCount > 0 && (
+          <button onClick={() => setNeedsInfoOnly((v) => !v)} className={cn('px-3 py-2 rounded-lg text-xs font-medium border transition-colors inline-flex items-center gap-1.5', needsInfoOnly ? 'bg-amber-500/20 text-amber-200 border-amber-500/40' : 'bg-white/5 text-amber-300/80 border-amber-500/20 hover:bg-amber-500/10')}>
+            <AlertTriangle className="w-3.5 h-3.5" /> Needs info ({incompleteCount})
+          </button>
+        )}
       </div>
 
       {/* Size group chips — each with its own running total, like Rolls */}
@@ -286,16 +301,20 @@ export function BoppFilmPage() {
                 allSelected={filtered.length > 0 && filtered.every((r) => sel.has(r.id))}
                 someSelected={filtered.some((r) => sel.has(r.id))}
                 onToggle={() => { const all = filtered.length > 0 && filtered.every((r) => sel.has(r.id)); sel.setMany(filtered.map((r) => r.id), !all); }} /></th>
-              {['Film No', 'Size', 'Finish', 'G.WT', 'N.WT', 'Meter', 'Party', 'Rate', 'Date', ''].map((h) => <th key={h} className="table-header whitespace-nowrap">{h}</th>)}
+              {['Film No', 'Size', 'GM', 'Finish', 'G.WT', 'N.WT', 'Meter', 'Party', 'Rate', 'Date', ''].map((h) => <th key={h} className="table-header whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody>
               {pageRows.length === 0 ? (
-                <tr><td colSpan={11}><EmptyState icon={Layers} title="No BOPP film in stock" action={{ label: 'Add Films', onClick: () => setAddOpen(true) }} /></td></tr>
-              ) : pageRows.map((r) => (
+                <tr><td colSpan={12}><EmptyState icon={Layers} title="No BOPP film in stock" action={{ label: 'Add Films', onClick: () => setAddOpen(true) }} /></td></tr>
+              ) : pageRows.map((r) => { const miss = filmMissing(r); return (
                 <tr key={r.id} className={cn('table-row', r.balanceUsed && 'bg-yellow-500/10', sel.has(r.id) && 'bg-primary/10')}>
                   <td className="table-cell w-8"><RowCheck checked={sel.has(r.id)} onChange={() => sel.toggle(r.id)} /></td>
-                  <td className="table-cell font-mono text-accent whitespace-nowrap">{r.filmNo}{r.balanceUsed && <span className="ml-1.5 text-[10px] text-yellow-300">used</span>}</td>
+                  <td className="table-cell font-mono text-accent whitespace-nowrap">{r.filmNo}
+                    {r.balanceUsed && <span className="ml-1.5 text-[10px] text-yellow-300">used</span>}
+                    {miss.length > 0 && <span title={`Missing: ${miss.join(', ')}`} className="ml-1.5 badge bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px]">needs info</span>}
+                  </td>
                   <td className="table-cell text-white/70">{r.size || '—'}</td>
+                  <td className="table-cell font-mono text-white/70">{r.gm ?? '—'}</td>
                   <td className="table-cell text-white/70">{r.finish ?? '—'}</td>
                   <td className="table-cell font-mono text-white/70">{r.gWt || '—'}</td>
                   <td className="table-cell font-mono text-white/80">{netWt(r) || '—'}</td>
@@ -313,7 +332,7 @@ export function BoppFilmPage() {
                     <button onClick={() => handleDelete(r.id)} className="p-1.5 rounded hover:bg-red-500/20 text-muted hover:text-red-400 transition-colors"><Trash2 className="w-3.5 h-3.5" /></button>
                   </div></td>
                 </tr>
-              ))}
+              ); })}
             </tbody>
           </table>
         </div>
