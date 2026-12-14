@@ -117,3 +117,27 @@ export function isRollConsumed(r: InvRoll): boolean {
 export function isFilmConsumed(f: BoppFilm): boolean {
   return !!f.balanceUsed || usedInAnyJobCard(f.id);
 }
+
+// ── "Needs info" — which key fields are still blank on a roll/film ─────────────
+// Nothing but the roll/film number is required, so items (e.g. imported stock) can be
+// saved incomplete; these say what's still missing so it can be filled in later.
+export function rollMissing(r: InvRoll): string[] {
+  const m: string[] = [];
+  if (!r.type?.trim()) m.push('Type');
+  if (!r.size?.trim()) m.push('Size');
+  if (!r.gm) m.push('GM');
+  if (!(r.nWt > 0)) m.push('N.WT');
+  if (!(r.meter > 0)) m.push('Meter');
+  if (r.rate == null) m.push('Rate');
+  return m;
+}
+export function filmMissing(f: BoppFilm): string[] {
+  const m: string[] = [];
+  if (!f.size?.trim()) m.push('Size');
+  if (!f.finish) m.push('Finish');
+  if (!f.gm) m.push('GM');
+  if (!((f.nWt ?? f.kg) > 0)) m.push('N.WT');
+  if (!(f.meter > 0)) m.push('Meter');
+  if (f.rate == null) m.push('Rate');
+  return m;
+}
