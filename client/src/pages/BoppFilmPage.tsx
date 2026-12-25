@@ -254,7 +254,7 @@ export function BoppFilmPage() {
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div><h1 className="page-header">BOPP Film</h1><p className="text-muted text-sm mt-1">Incoming BOPP film stock — grouped by size, each film at its own rate</p></div>
         <div className="flex items-center gap-2 flex-wrap">
-          {isAdmin && <button onClick={() => setImportOpen(true)} className="btn-secondary"><Upload className="w-4 h-4" /> Import JSON</button>}
+          {isAdmin && <button onClick={() => setImportOpen(true)} className="btn-secondary"><Upload className="w-4 h-4" /> Import Excel / JSON</button>}
           {isAdmin && filtered.length > 0 && (
             <button onClick={() => setDeleteMode('all')} title="Soft-delete every film in the current view" className="btn-secondary border-red-500/40 text-red-200 hover:bg-red-500/15"><Trash className="w-4 h-4" /> Delete all ({filtered.length})</button>
           )}

@@ -16,11 +16,12 @@ export interface ImportConfig {
   groupLabel: string;                             // "New rolls by type"
   grossOf: (d: Draft) => number;
   create: (d: Draft) => void;                     // db.create(draft)
-  note?: string;                                  // extra caution line (e.g. nWt=0)
+  parseSheet?: (rows: unknown[][]) => Record<string, unknown>[];  // set => .xlsx files are accepted too
+  note?: string;                                  // extra caution line
 }
 
-// Shared JSON stock importer (Rolls, BOPP Film, …). Pick a file → dry-run preview
-// (new vs duplicate-skip, counts, invalid rows) → confirm. Idempotent via keyOf.
+// Shared stock importer (Rolls, BOPP Film, …): JSON, plus Excel where parseSheet is
+// set. Pick a file → dry-run preview (new vs duplicate-skip, counts, invalid rows) → confirm. Idempotent via keyOf.
 export function ImportStockModal({ config, onClose, onImported }: { config: ImportConfig; onClose: () => void; onImported: () => void }) {
   const [fileName, setFileName] = useState('');
   const [records, setRecords] = useState<Record<string, unknown>[] | null>(null);
@@ -36,19 +37,22 @@ export function ImportStockModal({ config, onClose, onImported }: { config: Impo
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';   // so the same file can be picked again after a fix
     if (!file) return;
     setFileName(file.name); setParseError(''); setRecords(null); setResult(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const data = JSON.parse(String(reader.result));
-        if (!Array.isArray(data)) throw new Error('JSON must be an array of records');
-        setRecords(data as Record<string, unknown>[]);
-      } catch (err) { setParseError(err instanceof Error ? err.message : 'Could not read the file'); }
-    };
-    reader.readAsText(file);
+    try {
+      if (config.parseSheet && /\.xlsx$/i.test(file.name)) {
+        // Loaded on demand — only needed when someone imports a spreadsheet.
+        const { readSheet } = await import('read-excel-file/browser');
+        setRecords(config.parseSheet(await readSheet(file) as unknown[][]));
+        return;
+      }
+      const data = JSON.parse(await file.text());
+      if (!Array.isArray(data)) throw new Error('JSON must be an array of records');
+      setRecords(data as Record<string, unknown>[]);
+    } catch (err) { setParseError(err instanceof Error ? err.message : 'Could not read the file'); }
   }
 
   const plan = useMemo(() => {
@@ -84,16 +88,17 @@ export function ImportStockModal({ config, onClose, onImported }: { config: Impo
     } finally { setImporting(false); }
   }
 
+  const fileKind = config.parseSheet ? 'Excel / JSON' : 'JSON';
   return (
-    <Modal open onClose={onClose} title={`Import ${config.noun}s from JSON`} size="lg">
+    <Modal open onClose={onClose} title={`Import ${config.noun}s from ${fileKind}`} size="lg">
       <div className="space-y-4">
         {!result && (
           <>
-            <p className="text-muted text-sm">Pick a JSON file ({config.hint}). This is a <b className="text-white/80">dry run</b> — nothing is saved until you press Import.</p>
+            <p className="text-muted text-sm">Pick {config.parseSheet ? 'an Excel (.xlsx) or JSON' : 'a JSON'} file ({config.hint}). This is a <b className="text-white/80">dry run</b> — nothing is saved until you press Import.</p>
             <div className="flex items-center gap-2 flex-wrap">
               <label className="flex items-center gap-2 btn-secondary w-fit cursor-pointer">
-                <Upload className="w-4 h-4" /> Choose JSON file
-                <input type="file" accept=".json,application/json" className="hidden" onChange={onFile} />
+                <Upload className="w-4 h-4" /> Choose {fileKind} file
+                <input type="file" accept={config.parseSheet ? '.xlsx,.json,application/json' : '.json,application/json'} className="hidden" onChange={onFile} />
               </label>
               <button onClick={downloadTemplate} className="btn-secondary"><Download className="w-4 h-4" /> Template</button>
             </div>
